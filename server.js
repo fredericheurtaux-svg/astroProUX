@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import OpenAI from "openai";
 import sharp from "sharp";
+import { registerTheatronicNoel } from "./server/theatronic-noel.js";
 
 dotenv.config();
 
@@ -1736,7 +1737,7 @@ function buildSeoBlock(pathname) {
 
 app.get("/robots.txt", (req, res) => {
   res.type("text/plain").send(
-    ["User-agent: *", "Disallow: /client", "Disallow: /api", "", `Sitemap: ${SITE_URL}/sitemap.xml`, ""].join("\n")
+    ["User-agent: *", "Disallow: /client", "Disallow: /api", "Disallow: /theatronic/noel", "", `Sitemap: ${SITE_URL}/sitemap.xml`, ""].join("\n")
   );
 });
 
@@ -1748,6 +1749,8 @@ app.get("/sitemap.xml", (req, res) => {
     .type("application/xml")
     .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 });
+
+registerTheatronicNoel(app, { siteUrl: SITE_URL });
 
 // Catch-all React SPA : toujours tout à la fin
 app.get("*", async (req, res) => {

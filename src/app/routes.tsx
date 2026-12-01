@@ -26,6 +26,7 @@ const Theatronic = lazy(() => import("./pages/theatronic/Theatronic").then(m => 
 
 const TheatronicGalerie = lazy(() => import("./pages/theatronic/TheatronicGalerie").then(m => ({ default: m.TheatronicGalerie })));
 
+const TheatronicNoel = lazy(() => import("./pages/theatronic/Noel").then(m => ({ default: m.TheatronicNoel })));
 const TheatronicMentions = lazy(() => import("./pages/theatronic/TheatronicMentions").then(m => ({ default: m.TheatronicMentions })));
 
 // Loading fallback component
@@ -145,6 +146,14 @@ export const router = createBrowserRouter([
     Component: () => (
       <Suspense fallback={<PageLoader />}>
         <TheatronicGalerie />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/theatronic/noel",
+    Component: () => (
+      <Suspense fallback={<PageLoader />}>
+        <TheatronicNoel />
       </Suspense>
     ),
   },
