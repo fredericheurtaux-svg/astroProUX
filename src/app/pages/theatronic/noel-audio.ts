@@ -29,7 +29,10 @@ type Playback = {
 // plus haut sans être écrasé, d'où la compensation appliquée ici.
 export const NOEL_TRACKS: AudioTrack[] = [
   { id: "sunrise-music", file: "lever_soleil.mp3", category: "music", gain: 0.85 },
-  { id: "sunset-music", file: "coucher_soleil.mp3", category: "music", gain: 1 },
+  // Le coucher de soleil utilise `ambiance_matin.mp3` (morceau distinct de `lever_soleil.mp3`)
+  // pour ne pas réentendre la même musique que le lever. Repasser sur `coucher_soleil.mp3`
+  // dès qu'un vrai morceau de coucher sera fourni.
+  { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1 },
   { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1 },
   { id: "night", file: "ambiance_nuit.mp3", category: "ambience", gain: 1.2 },
   { id: "fire", file: "feu_bois.mp3", category: "ambience", gain: 1.5 },
@@ -66,6 +69,8 @@ export class NoelAudioEngine {
   private context: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private readonly categoryGains = new Map<AudioCategory, GainNode>();
+  // Caches indexés par nom de fichier : deux pistes peuvent partager une même source
+  // (ex. `morning` et `sunset-music`) sans la télécharger ni la décoder deux fois.
   private readonly buffers = new Map<string, Promise<AudioBuffer>>();
   private readonly audioData = new Map<string, Promise<ArrayBuffer>>();
   private readonly playbacks = new Map<string, Set<Playback>>();
@@ -233,7 +238,7 @@ export class NoelAudioEngine {
   }
 
   private async load(track: AudioTrack): Promise<AudioBuffer> {
-    let pending = this.buffers.get(track.id);
+    let pending = this.buffers.get(track.file);
     if (!pending) {
       pending = this.loadData(track)
         .then((data) => {
@@ -241,16 +246,16 @@ export class NoelAudioEngine {
           return this.context.decodeAudioData(data.slice(0));
         })
         .catch((error: unknown) => {
-          this.buffers.delete(track.id);
+          this.buffers.delete(track.file);
           throw error;
         });
-      this.buffers.set(track.id, pending);
+      this.buffers.set(track.file, pending);
     }
     return pending;
   }
 
   private async loadData(track: AudioTrack): Promise<ArrayBuffer> {
-    let pending = this.audioData.get(track.id);
+    let pending = this.audioData.get(track.file);
     if (!pending) {
       pending = fetch(`/sons/${encodeURIComponent(track.file)}`)
         .then((response) => {
@@ -258,11 +263,11 @@ export class NoelAudioEngine {
           return response.arrayBuffer();
         })
         .catch((error: unknown) => {
-          this.audioData.delete(track.id);
+          this.audioData.delete(track.file);
           console.warn(`[THEATRONIC] Son indisponible (${track.file}) :`, error);
           throw error;
         });
-      this.audioData.set(track.id, pending);
+      this.audioData.set(track.file, pending);
     }
     return pending;
   }

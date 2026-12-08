@@ -16,6 +16,20 @@ Déposer progressivement les fichiers dans `public/sons/` (ils seront publiés d
 
 Les fichiers absents n'empêchent pas les commandes lumière; leur erreur est journalisée dans la console du navigateur. Les pistes peuvent être remplacées par des fichiers MP3 ou WAV décodables par le navigateur en modifiant leur nom dans `NOEL_TRACKS`.
 
+Répartition actuelle des pistes musicales (`NOEL_TRACKS`) :
+
+| Piste | Fichier | Scénario |
+| --- | --- | --- |
+| `sunrise-music` | `lever_soleil.mp3` | lever de soleil (`S`) |
+| `morning` | `ambiance_matin.mp3` | lever de soleil, une fois le jour levé |
+| `sunset-music` | `ambiance_matin.mp3` | coucher de soleil (`C`) |
+| `night` | `ambiance_nuit.mp3` | coucher de soleil, à partir de la nuit |
+| `fire` | `feu_bois.mp3` | coucher de soleil, en boucle |
+| `sleigh-bells` | `grelots_traineau.mp3` | apparition du traîneau |
+| `gifts` | `distribution.mp3` | apparition du Père Noël |
+
+`coucher_soleil.mp3` reste dans `public/sons/` mais n'est plus joué : il servira de nouveau si un morceau de coucher distinct est fourni (il suffit alors de remettre ce nom de fichier dans `sunset-music`). Deux pistes peuvent partager le même fichier : la source n'est téléchargée et décodée qu'une fois.
+
 Les temps programmés connus (12 s et 17/22 s) sont déclarés dans `src/app/pages/theatronic/noel-audio.ts`. Les durées de tracé TFT ne sont pas mesurées : `nightDrawingSeconds`, `sleighDrawingSeconds` et `drawingDelaySeconds` sont des offsets indicatifs à ajuster après observation. La séquence n'est pas arrêtée automatiquement; `0` annule les sons et événements audio du scénario courant.
 
 ### Déploiement sur le serveur
