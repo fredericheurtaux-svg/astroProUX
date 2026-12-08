@@ -53,6 +53,10 @@ COMMANDS = {
 MAX_DEDUPE = 200
 DEDUPE_TTL_SECONDS = 300
 MAX_BACKOFF_SECONDS = 30
+# Certains hébergeurs (Infomaniak) terminent TLS en HTTP/2 et suppriment
+# l'en-tête « Upgrade » : le handshake WebSocket n'arrive jamais à Node.
+# Après ce nombre d'échecs consécutifs, on bascule sur le long-polling.
+WSS_MAX_ATTEMPTS = 3
 
 log = logging.getLogger("theatronic-relay")
 
@@ -203,8 +207,25 @@ async def handle_message(raw, send, relay: Relay) -> None:
     log.info("acquittement %s… ok=%s", request_id[:8], ok)
 
 
+def handshake_status(exc: Exception) -> int | None:
+    """Code HTTP d'un refus de handshake WebSocket, selon la version de « websockets »."""
+    for attr in ("status_code", "response"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+        code = getattr(value, "status_code", None)
+        if isinstance(code, int):
+            return code
+    return None
+
+
 async def run_wss(cfg: Config, relay: Relay) -> bool:
-    """Boucle WebSocket avec reconnexion. Renvoie False si la bibliothèque manque."""
+    """Boucle WebSocket avec reconnexion.
+
+    Renvoie True si le WebSocket a été utilisé, False si le transport est
+    inutilisable : bibliothèque absente, ou `WSS_MAX_ATTEMPTS` échecs consécutifs.
+    L'appelant bascule alors sur le long-polling.
+    """
     try:
         import websockets
     except ImportError:
@@ -212,6 +233,7 @@ async def run_wss(cfg: Config, relay: Relay) -> bool:
         return False
 
     backoff = 1
+    failures = 0
     while not relay.stopping:
         try:
             async with websockets.connect(
@@ -224,6 +246,7 @@ async def run_wss(cfg: Config, relay: Relay) -> bool:
             ) as ws:
                 log.info("connecté en WebSocket à %s", cfg.netloc)
                 backoff = 1
+                failures = 0
                 await ws.send(json.dumps({
                     "type": "hello",
                     "version": VERSION,
@@ -238,7 +261,17 @@ async def run_wss(cfg: Config, relay: Relay) -> bool:
         except KeyboardInterrupt:
             raise
         except Exception as exc:  # noqa: BLE001 — on veut vraiment tout rattraper ici
-            log.warning("WebSocket indisponible (%s)", exc)
+            failures += 1
+            status = handshake_status(exc)
+            if status is not None:
+                log.warning("WebSocket refusé (HTTP %s) — %s", status, cfg.ws_url)
+            else:
+                log.warning("WebSocket indisponible (%s)", exc)
+            if failures >= WSS_MAX_ATTEMPTS:
+                log.warning(
+                    "%s échecs consécutifs : transport WebSocket abandonné "
+                    "(proxy qui supprime l'en-tête Upgrade ?)", failures)
+                return False
 
         if relay.stopping:
             break
@@ -418,7 +451,8 @@ def main(argv: list[str] | None = None) -> int:
         if used_wss:
             return 0
         if cfg.transport == "wss":
-            log.error("transport wss demandé mais la bibliothèque « websockets » est absente")
+            log.error("transport wss demandé mais indisponible "
+                      "(bibliothèque « websockets » absente ou handshake refusé)")
             return 1
         log.info("repli sur le long-polling HTTPS")
 
