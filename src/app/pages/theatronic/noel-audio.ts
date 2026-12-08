@@ -36,16 +36,15 @@ type Playback = {
 // Le feu de bois est un enregistrement très dynamique, limité en crête : il ne peut pas monter
 // plus haut sans être écrasé, d'où la compensation appliquée ici.
 export const NOEL_TRACKS: AudioTrack[] = [
-  // `lever_soleil.mp3` et `ambiance_matin.mp3` se terminent par un fondu enregistré :
-  // sans recouvrement, leur boucle laisse un silence de 3 à 4 s à chaque raccord.
-  // `ambiance_matin.mp3` (11,5 s) possède un fondu de sortie enregistré d'environ 4 s :
-  // recouvrement demandé à 4 s, plafonné à `durée / 3` = 3,83 s par le moteur.
+  // `lever_soleil.mp3` se termine par un fondu enregistré : sans recouvrement, sa boucle
+  // laisse un silence de plusieurs secondes à chaque raccord.
   { id: "sunrise-music", file: "lever_soleil.mp3", category: "music", gain: 0.85, crossfadeSeconds: 2 },
   // Le coucher de soleil utilise `ambiance_matin.mp3` (morceau distinct de `lever_soleil.mp3`)
-  // pour ne pas réentendre la même musique que le lever. Repasser sur `coucher_soleil.mp3`
-  // dès qu'un vrai morceau de coucher sera fourni.
+  // pour ne pas réentendre la même musique que le lever. Ce fichier (11,5 s) possède un fondu
+  // de sortie enregistré d'environ 4 s : recouvrement demandé à 4 s, plafonné à `durée / 3`
+  // = 3,83 s par le moteur. Repasser sur `coucher_soleil.mp3` dès qu'un vrai morceau de
+  // coucher sera fourni.
   { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1, crossfadeSeconds: 4 },
-  { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1, crossfadeSeconds: 4 },
   { id: "night", file: "ambiance_nuit.mp3", category: "ambience", gain: 1.2, crossfadeSeconds: 1.5 },
   { id: "fire", file: "feu_bois.mp3", category: "ambience", gain: 1.5 },
   { id: "sleigh-bells", file: "grelots_traineau.mp3", category: "effects", gain: 0.8 },
@@ -82,7 +81,7 @@ export class NoelAudioEngine {
   private masterGain: GainNode | null = null;
   private readonly categoryGains = new Map<AudioCategory, GainNode>();
   // Caches indexés par nom de fichier : deux pistes peuvent partager une même source
-  // (ex. `morning` et `sunset-music`) sans la télécharger ni la décoder deux fois.
+  // (ex. plusieurs ambiances sur un même bruit de fond) sans la télécharger ni la décoder deux fois.
   private readonly buffers = new Map<string, Promise<AudioBuffer>>();
   private readonly audioData = new Map<string, Promise<ArrayBuffer>>();
   private readonly playbacks = new Map<string, Set<Playback>>();

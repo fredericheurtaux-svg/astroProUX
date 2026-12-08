@@ -21,7 +21,6 @@ Répartition actuelle des pistes musicales (`NOEL_TRACKS`) :
 | Piste | Fichier | Scénario |
 | --- | --- | --- |
 | `sunrise-music` | `lever_soleil.mp3` | lever de soleil (`S`) |
-| `morning` | `ambiance_matin.mp3` | lever de soleil, une fois le jour levé |
 | `sunset-music` | `ambiance_matin.mp3` | coucher de soleil (`C`) |
 | `night` | `ambiance_nuit.mp3` | coucher de soleil, à partir de la nuit |
 | `fire` | `feu_bois.mp3` | coucher de soleil, en boucle |

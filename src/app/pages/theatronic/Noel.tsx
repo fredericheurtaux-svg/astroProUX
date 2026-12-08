@@ -40,7 +40,6 @@ export function TheatronicNoel() {
     effects: 0.8,
     "sunrise-music": 1,
     "sunset-music": 1,
-    morning: 1,
     night: 1,
     fire: 1,
     "sleigh-bells": 1,
@@ -163,7 +162,7 @@ export function TheatronicNoel() {
       // Décoder les pistes AVANT d'envoyer la commande : le décodage dure quelques dizaines
       // de millisecondes et, s'il tombait après l'envoi, le son partirait après les lumières.
       await audio.warm(id === "sunrise"
-        ? ["sunrise-music", "morning", "day-ding"]
+        ? ["sunrise-music", "day-ding"]
         : ["sunset-music", "night", "fire", "sleigh-bells", "gifts"]);
       // Repère unique de la chronologie : l'instant du départ de la commande vers l'Orion.
       // Tous les `when` ci-dessous sont exprimés en absolu sur cette même horloge, jamais
@@ -178,7 +177,6 @@ export function TheatronicNoel() {
           fadeInSeconds: 2,
           generation,
         });
-        void audio.startTrack("morning", { when: now + 0.05, loop: true, fadeInSeconds: 2, generation });
         // Repère sonore du passage au jour, calé sur le tracé du sapin (T+12 s).
         void audio.playEffect("day-ding", {
           when: now + timeline.dayAtSeconds,
