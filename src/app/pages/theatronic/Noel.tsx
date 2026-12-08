@@ -160,6 +160,11 @@ export function TheatronicNoel() {
     const commandPromise = transmit(id);
     try {
       await activationPromise;
+      // Décoder les pistes avant de lire l'horloge : sinon le démarrage des pistes est
+      // décalé par le décodage et deux sons censés partir ensemble se désynchronisent.
+      await audio.warm(id === "sunrise"
+        ? ["sunrise-music", "morning", "day-ding"]
+        : ["sunset-music", "night", "fire", "sleigh-bells", "gifts"]);
       const now = audio.currentTime;
       if (id === "sunrise") {
         const timeline = NOEL_TIMELINE.sunrise;
@@ -169,7 +174,7 @@ export function TheatronicNoel() {
           fadeInSeconds: 2,
           generation,
         });
-        void audio.startTrack("morning", { when: now + 0.05, loop: true, fadeInSeconds: 2, volume: 0.5, generation });
+        void audio.startTrack("morning", { when: now + 0.05, loop: true, fadeInSeconds: 2, generation });
         // Repère sonore du passage au jour, calé sur le tracé du sapin (T+12 s).
         void audio.playEffect("day-ding", {
           delaySeconds: timeline.dayAtSeconds - 0.05,
@@ -206,11 +211,9 @@ export function TheatronicNoel() {
       }
 
       if (!await commandPromise) {
-        if (audio.isCurrentScenario(generation)) {
-          audio.stopAll();
-          setScenario(null);
-          setStage("En attente — commande non transmise");
-        }
+        // Le son sort du téléphone : on le laisse jouer même si l'Orion n'a pas reçu la
+        // commande, sinon une panne du relais rend le spectacle entièrement muet.
+        if (audio.isCurrentScenario(generation)) setStage("Audio seul — Raspberry injoignable");
       }
     } catch (err) {
       if (audio.isCurrentScenario(generation)) {

@@ -6,6 +6,13 @@ export type AudioTrack = {
   category: AudioCategory;
   /** Compensation de niveau : les fichiers sources n'ont pas tous la même sonie. */
   gain?: number;
+  /**
+   * Durée du recouvrement, en secondes, appliqué à chaque raccord de boucle.
+   * À renseigner sur les fichiers qui possèdent un fondu d'entrée/sortie enregistré
+   * dans le MP3 : sans recouvrement, `loop` rejoue la fin éteinte puis le début
+   * silencieux, ce qui produit un trou audible à chaque tour.
+   */
+  crossfadeSeconds?: number;
 };
 
 type PlaybackOptions = {
@@ -19,7 +26,8 @@ type PlaybackOptions = {
 };
 
 type Playback = {
-  source: AudioBufferSourceNode;
+  /** Une entrée par segment planifié : une seule pour une lecture simple, plusieurs pour une boucle enchaînée. */
+  sources: AudioBufferSourceNode[];
   gain: GainNode;
   baseVolume: number;
 };
@@ -28,13 +36,15 @@ type Playback = {
 // Le feu de bois est un enregistrement très dynamique, limité en crête : il ne peut pas monter
 // plus haut sans être écrasé, d'où la compensation appliquée ici.
 export const NOEL_TRACKS: AudioTrack[] = [
-  { id: "sunrise-music", file: "lever_soleil.mp3", category: "music", gain: 0.85 },
+  // `lever_soleil.mp3` et `ambiance_matin.mp3` se terminent par un fondu enregistré :
+  // sans recouvrement, leur boucle laisse un silence de 3 à 4 s à chaque raccord.
+  { id: "sunrise-music", file: "lever_soleil.mp3", category: "music", gain: 0.85, crossfadeSeconds: 2 },
   // Le coucher de soleil utilise `ambiance_matin.mp3` (morceau distinct de `lever_soleil.mp3`)
   // pour ne pas réentendre la même musique que le lever. Repasser sur `coucher_soleil.mp3`
   // dès qu'un vrai morceau de coucher sera fourni.
-  { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1 },
-  { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1 },
-  { id: "night", file: "ambiance_nuit.mp3", category: "ambience", gain: 1.2 },
+  { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1, crossfadeSeconds: 3 },
+  { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1, crossfadeSeconds: 3 },
+  { id: "night", file: "ambiance_nuit.mp3", category: "ambience", gain: 1.2, crossfadeSeconds: 1.5 },
   { id: "fire", file: "feu_bois.mp3", category: "ambience", gain: 1.5 },
   { id: "sleigh-bells", file: "grelots_traineau.mp3", category: "effects", gain: 0.8 },
   { id: "gifts", file: "distribution.mp3", category: "effects", gain: 1.1 },
@@ -74,6 +84,8 @@ export class NoelAudioEngine {
   private readonly buffers = new Map<string, Promise<AudioBuffer>>();
   private readonly audioData = new Map<string, Promise<ArrayBuffer>>();
   private readonly playbacks = new Map<string, Set<Playback>>();
+  /** Minuteurs qui réalimentent les boucles enchaînées, un par piste. */
+  private readonly loopTimers = new Map<string, number>();
   private readonly trackVolumes = new Map<string, number>();
   private readonly categoryVolumes = new Map<AudioCategory, number>(Object.entries(CATEGORY_DEFAULTS) as [AudioCategory, number][]);
   private masterVolume = 0.8;
@@ -94,6 +106,19 @@ export class NoelAudioEngine {
 
   async preload(tracks: AudioTrack[]): Promise<void> {
     await Promise.all(tracks.map((track) => this.loadData(track).catch(() => undefined)));
+  }
+
+  /**
+   * Décode à l'avance les pistes d'un scénario. Le décodage est asynchrone : sans cette
+   * étape, `startTrack` décale son démarrage de la durée du décodage et deux pistes
+   * censées partir ensemble se désynchronisent.
+   */
+  async warm(trackIds: string[]): Promise<void> {
+    if (!this.context) return;
+    const tracks = trackIds
+      .map((id) => NOEL_TRACKS.find((track) => track.id === id))
+      .filter((track): track is AudioTrack => Boolean(track));
+    await Promise.all(tracks.map((track) => this.load(track).catch(() => undefined)));
   }
 
   async activate(): Promise<void> {
@@ -142,18 +167,27 @@ export class NoelAudioEngine {
 
     const generation = options.generation ?? this.generation;
     const buffer = await this.load(track).catch(() => undefined);
-    if (!buffer) return;
-    if (generation !== this.generation || this.context.state !== "running") return;
+    if (!buffer) {
+      console.warn(`[THEATRONIC] Piste « ${trackId} » ignorée : ${track.file} indisponible.`);
+      return;
+    }
+    if (generation !== this.generation || this.context.state !== "running") {
+      // Abandon silencieux fréquent : AudioContext encore suspendu (Safari) ou scénario remplacé
+      // pendant le décodage. Sans trace explicite, le symptôme est « je n'entends rien ».
+      console.warn(
+        `[THEATRONIC] Piste « ${trackId} » non démarrée (scénario ${generation !== this.generation ? "remplacé" : "actif"}, contexte « ${this.context.state} »).`,
+      );
+      return;
+    }
 
     const context = this.context;
-    const source = context.createBufferSource();
-    const gain = context.createGain();
     const when = Math.max(options.when ?? context.currentTime, context.currentTime + 0.02);
     const baseVolume = (options.volume ?? 1) * (track.gain ?? 1);
     const volume = baseVolume * (this.trackVolumes.get(trackId) ?? 1);
-    source.buffer = buffer;
-    source.loop = options.loop ?? false;
-    source.connect(gain);
+
+    // Ce gain porte l'enveloppe globale de la piste (volume, fondu d'entrée, fondu de sortie).
+    // Il reste unique même lorsque la lecture est découpée en plusieurs segments enchaînés.
+    const gain = context.createGain();
     gain.connect(this.categoryGains.get(track.category)!);
 
     if (options.fadeInSeconds && options.fadeInSeconds > 0) {
@@ -162,27 +196,151 @@ export class NoelAudioEngine {
     } else {
       gain.gain.setValueAtTime(volume, when);
     }
-    if (options.fadeOutAt !== undefined && options.fadeOutSeconds !== undefined) {
-      const fadeAt = Math.max(when, options.fadeOutAt);
+    const fadeAt = options.fadeOutAt !== undefined && options.fadeOutSeconds !== undefined
+      ? Math.max(when, options.fadeOutAt)
+      : undefined;
+    if (fadeAt !== undefined && options.fadeOutSeconds !== undefined) {
       gain.gain.setValueAtTime(volume, fadeAt);
       gain.gain.linearRampToValueAtTime(0, fadeAt + options.fadeOutSeconds);
     }
 
-    const playback = { source, gain, baseVolume };
     const trackPlaybacks = this.playbacks.get(trackId) ?? new Set<Playback>();
-    trackPlaybacks.add(playback);
     this.playbacks.set(trackId, trackPlaybacks);
-    source.addEventListener("ended", () => {
+    const playback: Playback = { sources: [], gain, baseVolume };
+    trackPlaybacks.add(playback);
+
+    // Fin naturelle d'une piste simple : on retire la lecture dès que ses segments sont terminés.
+    let remaining = 0;
+    const release = () => {
+      remaining -= 1;
+      if (remaining > 0) return;
+      // Une boucle enchaînée est réalimentée par `loopTimers` : ne pas libérer tant qu'elle vit.
+      if (this.loopTimers.has(trackId)) return;
       trackPlaybacks.delete(playback);
       if (trackPlaybacks.size === 0) this.playbacks.delete(trackId);
-      source.disconnect();
       gain.disconnect();
-    }, { once: true });
+    };
+    const register = (source: AudioBufferSourceNode) => {
+      remaining += 1;
+      playback.sources.push(source);
+      source.addEventListener("ended", release, { once: true });
+    };
 
-    source.start(when);
-    if (options.fadeOutAt !== undefined && options.fadeOutSeconds !== undefined) {
-      source.stop(Math.max(when, options.fadeOutAt) + options.fadeOutSeconds + 0.02);
+    // Un recouvrement n'a de sens que si le fichier est nettement plus long que le fondu.
+    const crossfade = options.loop
+      ? Math.min(Math.max(track.crossfadeSeconds ?? 0, 0), buffer.duration / 4)
+      : 0;
+
+    if (crossfade > 0.05) {
+      const endAt = fadeAt !== undefined && options.fadeOutSeconds !== undefined
+        ? fadeAt + options.fadeOutSeconds
+        : Number.POSITIVE_INFINITY;
+      this.scheduleCrossfadedLoop(trackId, buffer, gain, {
+        when,
+        crossfade,
+        fadeInSeconds: options.fadeInSeconds ?? 0,
+        endAt,
+        register,
+      });
+      return;
     }
+
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = options.loop ?? false;
+    source.connect(gain);
+    register(source);
+    source.start(when);
+    if (fadeAt !== undefined && options.fadeOutSeconds !== undefined) {
+      source.stop(fadeAt + options.fadeOutSeconds + 0.02);
+    }
+  }
+
+  /**
+   * Enchaîne un fichier en boucle sans interruption audible.
+   *
+   * `loop = true` rejoue la fin du fichier telle quelle : sur un MP3 dont le fondu de sortie
+   * est enregistré (c'est le cas de `ambiance_matin.mp3` et de `lever_soleil.mp3`), chaque
+   * tour repasse par plusieurs secondes de silence. On découpe donc la lecture en segments
+   * qui se recouvrent de `crossfade` secondes, le gain montant de l'un croisant exactement
+   * le gain descendant de l'autre (somme constante, donc aucun trou).
+   */
+  private scheduleCrossfadedLoop(
+    trackId: string,
+    buffer: AudioBuffer,
+    destination: GainNode,
+    options: {
+      when: number;
+      crossfade: number;
+      fadeInSeconds: number;
+      endAt: number;
+      register: (source: AudioBufferSourceNode) => void;
+    },
+  ): void {
+    const context = this.context;
+    if (!context) return;
+
+    const { when, crossfade, endAt, register } = options;
+    const step = buffer.duration - crossfade;
+    const firstRise = Math.min(Math.max(options.fadeInSeconds, 0), step * 0.5);
+    // On garde toujours ~90 s planifiées d'avance : assez pour ne jamais dépendre de la
+    // précision d'un setTimeout, et réalimenté bien avant la fin de la fenêtre.
+    const windowSeconds = 90;
+    const refillMilliseconds = (windowSeconds - 20) * 1000;
+
+    const previous = this.loopTimers.get(trackId);
+    if (previous !== undefined) window.clearTimeout(previous);
+
+    // Fondu croisé à puissance constante : les deux segments ne sont pas corrélés (même
+    // fichier à des instants différents), un croisement linéaire creuserait un trou audible.
+    const curvePoints = 32;
+    const riseCurve = new Float32Array(curvePoints);
+    const fallCurve = new Float32Array(curvePoints);
+    for (let point = 0; point < curvePoints; point += 1) {
+      const ratio = point / (curvePoints - 1);
+      riseCurve[point] = Math.sin((ratio * Math.PI) / 2);
+      fallCurve[point] = Math.cos((ratio * Math.PI) / 2);
+    }
+
+    const plan = (fromIndex: number, until: number): number => {
+      let index = fromIndex;
+      for (; when + index * step < Math.min(until, endAt); index += 1) {
+        const start = when + index * step;
+        const rise = index === 0 ? firstRise : crossfade;
+        const fall = start + step;
+
+        const segmentGain = context.createGain();
+        if (rise > 0) {
+          segmentGain.gain.setValueCurveAtTime(riseCurve, start, rise);
+        } else {
+          segmentGain.gain.setValueAtTime(1, start);
+        }
+        segmentGain.gain.setValueCurveAtTime(fallCurve, fall, crossfade);
+
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(segmentGain);
+        segmentGain.connect(destination);
+        source.start(start);
+        register(source);
+        source.addEventListener("ended", () => {
+          source.disconnect();
+          segmentGain.disconnect();
+        }, { once: true });
+      }
+      return index;
+    };
+
+    const arm = (fromIndex: number): void => {
+      const nextIndex = plan(fromIndex, when + fromIndex * step + windowSeconds);
+      if (when + nextIndex * step >= endAt) {
+        this.loopTimers.delete(trackId);
+        return;
+      }
+      this.loopTimers.set(trackId, window.setTimeout(() => arm(nextIndex), refillMilliseconds));
+    };
+
+    arm(0);
   }
 
   /** Joue un effet ponctuel (retour d'appui, transition) sans interrompre le scénario. */
@@ -207,6 +365,11 @@ export class NoelAudioEngine {
   }
 
   stopTrack(trackId: string, fadeOutSeconds = 0.25): void {
+    const timer = this.loopTimers.get(trackId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.loopTimers.delete(trackId);
+    }
     const playbacks = this.playbacks.get(trackId);
     if (!playbacks || !this.context) return;
     for (const playback of playbacks) this.fadeOut(playback, fadeOutSeconds);
@@ -273,6 +436,8 @@ export class NoelAudioEngine {
   }
 
   private stopPlaybacks(fadeOutSeconds: number): void {
+    for (const timer of this.loopTimers.values()) window.clearTimeout(timer);
+    this.loopTimers.clear();
     for (const playbacks of this.playbacks.values()) {
       for (const playback of playbacks) this.fadeOut(playback, fadeOutSeconds);
     }
@@ -285,9 +450,16 @@ export class NoelAudioEngine {
     playback.gain.gain.setValueAtTime(playback.gain.gain.value, now);
     if (seconds > 0) {
       playback.gain.gain.linearRampToValueAtTime(0, now + seconds);
-      playback.source.stop(now + seconds + 0.02);
-    } else {
-      playback.source.stop(now);
+    }
+    const stopAt = seconds > 0 ? now + seconds + 0.02 : now;
+    // Une boucle enchaînée peut compter plusieurs segments : les arrêter tous, y compris
+    // ceux déjà planifiés plus loin, sinon l'ancien scénario continue de jouer.
+    for (const source of playback.sources) {
+      try {
+        source.stop(stopAt);
+      } catch {
+        // Source jamais démarrée ou déjà arrêtée : rien à faire.
+      }
     }
   }
 
