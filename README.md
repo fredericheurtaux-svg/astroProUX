@@ -29,6 +29,8 @@ ssh <utilisateur>@<serveur> 'sudo systemctl restart <service> && sudo systemctl 
 
 `npm install` est nécessaire : le relais ajoute la dépendance `ws`. `npm run build` est nécessaire aussi, car le serveur Node sert `dist/` : sans rebuild, l'ancien bundle (sans l'indicateur de relais) reste servi.
 
+`ws` est chargé dynamiquement : si `npm install` a été oublié, le site démarre quand même et seul le transport WebSocket est désactivé (le log affiche `module « ws » introuvable … transport WebSocket désactivé`). Le long-polling HTTPS reste opérationnel. Ce n'est pas le cas normal : lancer `npm install` puis redémarrer le service.
+
 Les fichiers de `public/sons/` sont inclus dans `dist/sons/` par le build Vite. Conserver la configuration UDP et le service systemd déjà utilisés sur le Pi.
 
 Vérification après déploiement :

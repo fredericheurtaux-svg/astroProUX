@@ -1,10 +1,13 @@
-import { WebSocketServer } from "ws";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
 // Relais sortant : le Raspberry Pi ouvre une connexion vers le site, le site n'a
 // jamais besoin d'atteindre le Pi. Deux transports sont acceptés :
 //   - wss://<site>/api/theatronic/noel/relay?token=...
 //   - https://<site>/api/theatronic/noel/relay/poll (si l'hébergeur bloque l'upgrade WebSocket)
+//
+// Le module « ws » est chargé dynamiquement : s'il manque (npm install oublié),
+// seul le transport WebSocket est désactivé. Le long-polling HTTPS continue de
+// fonctionner et le serveur Express démarre normalement.
 export const RELAY_PATH = "/api/theatronic/noel/relay";
 export const POLL_PATH = "/api/theatronic/noel/relay/poll";
 export const ACK_PATH = "/api/theatronic/noel/relay/ack";
@@ -33,6 +36,29 @@ const state = {
   lastPollAt: 0,
   lastAck: null,
 };
+
+let webSocketServerLoading = null;
+let upgradeHandlerInstalled = false;
+
+/**
+ * Charge « ws » une seule fois. Renvoie null (sans lever) si le module est
+ * absent : le relais bascule alors sur le long-polling HTTPS seul.
+ */
+function loadWebSocketServer() {
+  if (webSocketServerLoading) return webSocketServerLoading;
+  webSocketServerLoading = import("ws")
+    .then((mod) => mod.WebSocketServer ?? mod.default ?? null)
+    .catch((err) => {
+      console.warn(
+        "[theatronic-relay] module « ws » introuvable (%s) : transport WebSocket " +
+          "désactivé, le relais utilise uniquement le long-polling HTTPS. " +
+          "Installez-le avec « npm install ».",
+        err?.code || err?.message || "erreur inconnue",
+      );
+      return null;
+    });
+  return webSocketServerLoading;
+}
 
 function relayToken() {
   return String(process.env.NOEL_RELAY_TOKEN || "").trim();
@@ -227,12 +253,12 @@ function attachSocket(ws) {
 /**
  * Branche le relais WebSocket sur le serveur HTTP Express.
  * Sans NOEL_RELAY_TOKEN, aucun point d'entrée n'est exposé.
+ * Sans le module « ws », l'upgrade est refusé proprement (503) et le
+ * long-polling HTTPS reste le seul transport disponible.
  */
 export function attachTheatronicRelay(httpServer) {
-  if (!relayToken() || state.wss) return;
-
-  const wss = new WebSocketServer({ noServer: true });
-  state.wss = wss;
+  if (!relayToken() || upgradeHandlerInstalled) return;
+  upgradeHandlerInstalled = true;
 
   httpServer.on("upgrade", (req, socket, head) => {
     let url;
@@ -251,11 +277,22 @@ export function attachTheatronicRelay(httpServer) {
       socket.destroy();
       return;
     }
+    const wss = state.wss;
+    if (!wss) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  wss.on("connection", (ws) => attachSocket(ws));
-  console.log("[theatronic-relay] relais WSS actif sur", RELAY_PATH);
+  loadWebSocketServer().then((WebSocketServer) => {
+    if (!WebSocketServer) return;
+    const wss = new WebSocketServer({ noServer: true });
+    wss.on("connection", (ws) => attachSocket(ws));
+    state.wss = wss;
+    console.log("[theatronic-relay] relais WSS actif sur", RELAY_PATH);
+  });
 }
 
 /** Routes de repli HTTPS (long-polling) pour les hébergeurs sans WebSocket. */
