@@ -157,15 +157,19 @@ export function TheatronicNoel() {
     setStage(id === "sunrise" ? "Lever de soleil" : "Coucher de soleil");
 
     const activationPromise = audio.activate();
-    const commandPromise = transmit(id);
+    let commandPromise: Promise<boolean> | null = null;
     try {
       await activationPromise;
-      // Décoder les pistes avant de lire l'horloge : sinon le démarrage des pistes est
-      // décalé par le décodage et deux sons censés partir ensemble se désynchronisent.
+      // Décoder les pistes AVANT d'envoyer la commande : le décodage dure quelques dizaines
+      // de millisecondes et, s'il tombait après l'envoi, le son partirait après les lumières.
       await audio.warm(id === "sunrise"
         ? ["sunrise-music", "morning", "day-ding"]
         : ["sunset-music", "night", "fire", "sleigh-bells", "gifts"]);
+      // Repère unique de la chronologie : l'instant du départ de la commande vers l'Orion.
+      // Tous les `when` ci-dessous sont exprimés en absolu sur cette même horloge, jamais
+      // en délais relatifs, pour ne pas cumuler les temps de décodage.
       const now = audio.currentTime;
+      commandPromise = transmit(id);
       if (id === "sunrise") {
         const timeline = NOEL_TIMELINE.sunrise;
         void audio.startTrack("sunrise-music", {
@@ -177,7 +181,7 @@ export function TheatronicNoel() {
         void audio.startTrack("morning", { when: now + 0.05, loop: true, fadeInSeconds: 2, generation });
         // Repère sonore du passage au jour, calé sur le tracé du sapin (T+12 s).
         void audio.playEffect("day-ding", {
-          delaySeconds: timeline.dayAtSeconds - 0.05,
+          when: now + timeline.dayAtSeconds,
           generation,
         });
       } else {

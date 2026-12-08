@@ -38,12 +38,14 @@ type Playback = {
 export const NOEL_TRACKS: AudioTrack[] = [
   // `lever_soleil.mp3` et `ambiance_matin.mp3` se terminent par un fondu enregistré :
   // sans recouvrement, leur boucle laisse un silence de 3 à 4 s à chaque raccord.
+  // `ambiance_matin.mp3` (11,5 s) possède un fondu de sortie enregistré d'environ 4 s :
+  // recouvrement demandé à 4 s, plafonné à `durée / 3` = 3,83 s par le moteur.
   { id: "sunrise-music", file: "lever_soleil.mp3", category: "music", gain: 0.85, crossfadeSeconds: 2 },
   // Le coucher de soleil utilise `ambiance_matin.mp3` (morceau distinct de `lever_soleil.mp3`)
   // pour ne pas réentendre la même musique que le lever. Repasser sur `coucher_soleil.mp3`
   // dès qu'un vrai morceau de coucher sera fourni.
-  { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1, crossfadeSeconds: 3 },
-  { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1, crossfadeSeconds: 3 },
+  { id: "sunset-music", file: "ambiance_matin.mp3", category: "music", gain: 1, crossfadeSeconds: 4 },
+  { id: "morning", file: "ambiance_matin.mp3", category: "ambience", gain: 1, crossfadeSeconds: 4 },
   { id: "night", file: "ambiance_nuit.mp3", category: "ambience", gain: 1.2, crossfadeSeconds: 1.5 },
   { id: "fire", file: "feu_bois.mp3", category: "ambience", gain: 1.5 },
   { id: "sleigh-bells", file: "grelots_traineau.mp3", category: "effects", gain: 0.8 },
@@ -227,8 +229,10 @@ export class NoelAudioEngine {
     };
 
     // Un recouvrement n'a de sens que si le fichier est nettement plus long que le fondu.
+    // Plafond `duration / 3` : c'est le maximum physique, au-delà le fondu d'entrée du
+    // segment suivant dépasserait la moitié du pas d'enchaînement.
     const crossfade = options.loop
-      ? Math.min(Math.max(track.crossfadeSeconds ?? 0, 0), buffer.duration / 4)
+      ? Math.min(Math.max(track.crossfadeSeconds ?? 0, 0), buffer.duration / 3)
       : 0;
 
     if (crossfade > 0.05) {
@@ -344,7 +348,10 @@ export class NoelAudioEngine {
   }
 
   /** Joue un effet ponctuel (retour d'appui, transition) sans interrompre le scénario. */
-  async playEffect(trackId: string, options: { volume?: number; delaySeconds?: number; generation?: number } = {}): Promise<void> {
+  async playEffect(
+    trackId: string,
+    options: { volume?: number; delaySeconds?: number; when?: number; generation?: number } = {},
+  ): Promise<void> {
     if (!this.context) {
       try {
         await this.activate();
@@ -360,7 +367,10 @@ export class NoelAudioEngine {
         return;
       }
     }
-    const when = this.context.currentTime + Math.max(0, options.delaySeconds ?? 0);
+    // `when` est une position sur l'horloge audio, comme pour `startTrack` : c'est la seule
+    // base de temps stable pour caler un effet sur une chronologie. `delaySeconds` reste
+    // relatif à l'instant de l'appel et ne sert qu'aux retours d'interface.
+    const when = options.when ?? this.context.currentTime + Math.max(0, options.delaySeconds ?? 0);
     await this.startTrack(trackId, { when, volume: options.volume, generation: options.generation });
   }
 
