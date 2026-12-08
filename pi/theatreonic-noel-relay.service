@@ -1,0 +1,17 @@
+[Unit]
+Description=Theatreonic Noel - relais sortant vers le site
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+EnvironmentFile=/etc/theatreonic/relay.env
+ExecStart=/usr/bin/python3 /opt/theatreonic/theatronic_relay.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

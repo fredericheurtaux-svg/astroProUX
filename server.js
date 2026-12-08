@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import OpenAI from "openai";
 import sharp from "sharp";
-import { registerTheatronicNoel } from "./server/theatronic-noel.js";
+import { registerTheatronicNoel, attachTheatronicNoelRelay } from "./server/theatronic-noel.js";
 
 dotenv.config();
 
@@ -1770,7 +1770,10 @@ app.get("*", async (req, res) => {
   }
 });
 
-app.listen(port, "0.0.0.0", () => {
+const httpServer = app.listen(port, "0.0.0.0", () => {
   console.log(`Server for heurtaux running on http://localhost:${port}`);
   console.log(`Serving static files from: ${distPath}`);
 });
+
+// Relais WebSocket utilisé par le Raspberry Pi pour recevoir les commandes.
+attachTheatronicNoelRelay(httpServer);
